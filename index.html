@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>조직자산 확인</title>
+<meta name="claude:search" content="조직 자산 바코드를 폰 카메라로 찍으면 불러온 엑셀 파일에서 그 자산의 사용자와 부서, 나머지 정보를 찾아 보여 주는 도구. 엑셀 파일을 여러 개 불러올 수 있고 번호를 직접 입력해 찾을 수도 있다. 자산 스티커처럼 생긴 결과 카드가 있는 한 화면짜리 모바일 페이지. 자산 실사, 자산 조회, 바코드 스캐너.">
+<style>
+/* 배치: 한 손으로 쓰는 한 줄 세로 흐름 — 촬영 버튼 → 결과 스티커 → 자료 → 최근 기록 */
+:root {
+  --bg: #f1f4f8;
+  --surface: #ffffff;
+  --fg: #121923;
+  --muted: #586475;
+  --line: #d3dae4;
+  --accent: #1257c9;
+  --accent-fg: #ffffff;
+  --hit-bg: #e6eefd;
+  --warn: #a85200;
+  --warn-bg: #fff0dd;
+  --mark: #ffe59a;
+  --font: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1219; --surface: #161d27; --fg: #e7ecf3; --muted: #97a3b4; --line: #2a3443;
+    --accent: #74a8ff; --accent-fg: #0a111d; --hit-bg: #162947;
+    --warn: #ffad5c; --warn-bg: #38280f; --mark: #5c4a10;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1219; --surface: #161d27; --fg: #e7ecf3; --muted: #97a3b4; --line: #2a3443;
+  --accent: #74a8ff; --accent-fg: #0a111d; --hit-bg: #162947;
+  --warn: #ffad5c; --warn-bg: #38280f; --mark: #5c4a10;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 400 16px/1.5 var(--font);
+  padding-block: 20px 48px;
+  padding-bottom: max(48px, calc(24px + env(safe-area-inset-bottom, 0px)));
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+main { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+h1 { font-size: 22px; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
+h2 { font-size: 13px; font-weight: 700; color: var(--muted); margin: 0; letter-spacing: 0.04em; }
+.status { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+button, .btn, input[type="text"] { font: inherit; }
+.btn {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 48px; padding: 10px 16px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--fg);
+  font-weight: 500; cursor: pointer; text-align: center;
+}
+.btn.primary {
+  min-height: 72px; font-size: 19px; font-weight: 700;
+  background: var(--accent); color: var(--accent-fg); border-color: var(--accent);
+}
+.btn:focus-visible, .btn:focus-within, input:focus-visible, button:focus-visible {
+  outline: 3px solid var(--accent); outline-offset: 2px;
+}
+.btn input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.btn { position: relative; }
+.manual { display: flex; gap: 8px; }
+.manual input {
+  flex: 1; min-width: 0; min-height: 48px; padding: 8px 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--fg);
+  font-family: var(--mono); font-size: 16px;
+}
+.manual .btn { flex: none; }
+.note { font-size: 13px; color: var(--muted); margin: 0; }
+.msg { padding: 12px 14px; border-radius: 10px; font-size: 14px; background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn); }
+.busy { font-size: 14px; color: var(--muted); }
+
+/* 결과: 자산 스티커 */
+.tag {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  overflow: hidden; min-width: 0;
+}
+.tag-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 14px; background: var(--hit-bg); border-bottom: 1px dashed var(--line);
+}
+.tag-head.miss { background: var(--warn-bg); }
+.code { font-family: var(--mono); font-size: 17px; overflow-wrap: anywhere; }
+.pill {
+  flex: none; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+  border: 1.5px solid var(--accent); color: var(--accent); background: var(--surface); white-space: nowrap;
+}
+.pill.miss { border-color: var(--warn); color: var(--warn); }
+.tag-body { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.owner-label { font-size: 12px; color: var(--muted); font-weight: 500; }
+.owner { font-size: 30px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.dept { font-size: 15px; color: var(--muted); overflow-wrap: anywhere; }
+dl { margin: 0; display: grid; grid-template-columns: minmax(84px, 34%) 1fr; border-top: 1px solid var(--line); }
+dt, dd { margin: 0; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
+dt { color: var(--muted); padding-right: 10px; }
+dd.hit span { background: var(--mark); padding: 1px 4px; border-radius: 4px; font-family: var(--mono); }
+.src { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+
+ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px; min-height: 48px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; min-width: 0;
+}
+.row .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.row .sub { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.row button {
+  flex: none; min-height: 36px; padding: 4px 10px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--bg); color: var(--fg); font-size: 13px;
+}
+button.row { width: 100%; text-align: left; cursor: pointer; color: var(--fg); }
+.sample { font-size: 11px; font-weight: 700; color: var(--warn); border: 1px solid var(--warn); border-radius: 4px; padding: 0 5px; margin-left: 6px; white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>조직자산 확인</h1>
+    <span class="status" id="status">자료 불러오는 중…</span>
+  </header>
+
+  <section aria-label="바코드 찾기">
+    <label class="btn primary" for="shot">
+      <span aria-hidden="true">▮▯▮▮▯▮</span> 바코드 촬영
+      <input type="file" id="shot" accept="image/*" capture="environment">
+    </label>
+    <form class="manual" id="manualForm">
+      <input type="text" id="manual" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="번호 전체 또는 일부 입력" aria-label="자산 번호 직접 입력">
+      <button class="btn" type="submit" id="manualGo">찾기</button>
+    </form>
+    <div class="busy" id="busy" hidden>사진에서 바코드를 읽는 중…</div>
+    <div class="msg" id="msg" role="alert" hidden></div>
+  </section>
+
+  <section aria-label="결과" id="result" aria-live="polite"></section>
+
+  <section aria-label="자산 자료">
+    <h2>자산 자료</h2>
+    <ul id="files"></ul>
+    <label class="btn" for="xls">
+      엑셀 파일 추가
+      <input type="file" id="xls" multiple accept=".xlsx,.xls,.xlsm,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv">
+    </label>
+    <p class="note">엑셀은 이 폰 안에서만 읽고 이 브라우저에만 저장합니다. 다른 곳으로 보내지 않습니다. 열 이름은 자동으로 알아보며, 어느 열에 있는 번호든 찾습니다.</p>
+  </section>
+
+  <section aria-label="최근 확인" id="histBox" hidden>
+    <h2>최근 확인</h2>
+    <ul id="hist"></ul>
+  </section>
+</main>
+
+<script src="xlsx.full.min.js"></script>
+<script src="zxing_wasm_bin.js"></script>
+<script src="zxing-wasm-reader.js"></script>
+<script src="quagga.min.js"></script>
+<script src="zxing.min.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var datasets = [];          // {name, sample, sheets:[{name, headers, rows}]}
+  var index = new Map();      // 정규화한 셀 값 → [{d, s, r, c}]
+  var recent = [];
+
+  var OWNER = /사용자|소유자|담당자|보유자|성명|이름|사원명|직원명|관리자|책임자|owner|user|holder|employee/i;
+  var NOT_OWNER = /자산|품명|모델|제품|장비|물품|asset|model|item|product|id|번호|사번/i;
+  var DEPT = /부서|조직|소속|팀|센터|본부|dept|department|team|org/i;
+
+  var SAMPLE = {
+    name: '예시 자료', sample: true,
+    sheets: [{
+      name: '자산목록',
+      headers: ['자산번호', '품명', '모델', '사용자', '부서', '취득일', '위치'],
+      rows: [
+        ['AD2400131', '노트북', 'MacBook Pro 16', '홍길동', '로보틱스팀', '2024-03-11', '본관 5층'],
+        ['AD2400207', '모니터', 'U2723QE', '김영희', '플랫폼팀', '2024-05-02', '본관 5층'],
+        ['AD2300954', '데스크톱', 'Precision 7960', '이철수', '시뮬레이션팀', '2023-11-20', '별관 2층']
+      ]
+    }]
+  };
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function norm(v) {
+    return String(v).normalize('NFKC').trim().toUpperCase().replace(/[\s\-_./]/g, '');
+  }
+  function cellText(v) {
+    if (v == null) return '';
+    if (v instanceof Date) {
+      if (isNaN(v)) return '';
+      var p = function (n) { return String(n).padStart(2, '0'); };
+      return v.getFullYear() + '-' + p(v.getMonth() + 1) + '-' + p(v.getDate());
+    }
+    if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(+v.toFixed(6));
+    return String(v).trim();
+  }
+
+  /* ── 엑셀 읽기 ── */
+  function headerRow(aoa) {
+    var n = Math.min(15, aoa.length), stats = [], max = 0, i;
+    for (i = 0; i < n; i++) {
+      var filled = aoa[i].filter(function (c) { return c; });
+      var textual = filled.filter(function (c) { return !/^[\d.,\-\s]+$/.test(c); });
+      stats.push([filled.length, textual.length]);
+      if (filled.length > max) max = filled.length;
+    }
+    for (i = 0; i < n; i++) {
+      if (stats[i][0] >= 2 && stats[i][0] >= max * 0.5 && stats[i][1] / stats[i][0] >= 0.8) return i;
+    }
+    return 0;
+  }
+  function parseFile(name, buf) {
+    var wb;
+    if (/\.csv$/i.test(name)) {
+      var text;
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+      catch (e) { text = new TextDecoder('euc-kr').decode(buf); }
+      wb = XLSX.read(text, { type: 'string', raw: true });
+    } else {
+      wb = XLSX.read(buf, { type: 'array', cellDates: true });
+    }
+    var sheets = [];
+    wb.SheetNames.forEach(function (sn) {
+      var aoa = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '', blankrows: false })
+        .map(function (r) { return r.map(cellText); });
+      if (!aoa.length) return;
+      var h = headerRow(aoa);
+      var width = aoa.reduce(function (m, r) { return Math.max(m, r.length); }, 0);
+      var headers = [];
+      for (var i = 0; i < width; i++) headers.push(aoa[h][i] || ('열 ' + (i + 1)));
+      var rows = aoa.slice(h + 1).filter(function (r) { return r.some(function (c) { return c; }); });
+      if (rows.length) sheets.push({ name: sn, headers: headers, rows: rows });
+    });
+    return { name: name, sheets: sheets };
+  }
+  function rowCount(ds) {
+    return ds.sheets.reduce(function (n, s) { return n + s.rows.length; }, 0);
+  }
+  function buildIndex() {
+    index = new Map();
+    datasets.forEach(function (ds, d) {
+      ds.sheets.forEach(function (sh, s) {
+        sh.rows.forEach(function (row, r) {
+          row.forEach(function (cell, c) {
+            var k = norm(cell);
+            if (k.length < 2 || k.length > 40) return;
+            var list = index.get(k);
+            if (!list) index.set(k, list = []);
+            list.push({ d: d, s: s, r: r, c: c });
+          });
+        });
+      });
+    });
+  }
+
+  /* ── 찾기 ── */
+  function lookup(code) {
+    var n = norm(code), refs = index.get(n) || [], partial = false;
+    if (!refs.length && n.length >= 2) {
+      partial = true;
+      index.forEach(function (list, k) {
+        if (refs.length >= 100) return;
+        if (k.indexOf(n) >= 0 || (k.length >= 6 && n.indexOf(k) >= 0)) refs = refs.concat(list);
+      });
+    }
+    var byRow = new Map();
+    refs.forEach(function (x) {
+      var key = x.d + '/' + x.s + '/' + x.r;
+      var hit = byRow.get(key);
+      if (!hit) byRow.set(key, hit = { d: x.d, s: x.s, r: x.r, cols: [] });
+      hit.cols.push(x.c);
+    });
+    return { code: String(code).trim(), partial: partial, hits: Array.from(byRow.values()).slice(0, 30) };
+  }
+  function pick(sh, row, re, not) {
+    var out = [];
+    sh.headers.forEach(function (h, i) {
+      if (row[i] && re.test(h) && !(not && not.test(h))) out.push({ label: h, value: row[i] });
+    });
+    return out;
+  }
+  function ownerOf(hit) {
+    var sh = datasets[hit.d].sheets[hit.s];
+    var o = pick(sh, sh.rows[hit.r], OWNER, NOT_OWNER);
+    return o.length ? o[0].value : '';
+  }
+
+  function renderResult(res) {
+    var box = $('result');
+    box.textContent = '';
+    if (!res) return;
+    if (!res.hits.length) {
+      var t = el('div', 'tag');
+      var hd = el('div', 'tag-head miss');
+      hd.append(el('span', 'code', res.code), el('span', 'pill miss', '✗ 자료에 없음'));
+      var bd = el('div', 'tag-body');
+      bd.append(el('div', null, '불러온 자료 어디에도 이 번호가 없습니다. 번호가 맞는지 확인하거나, 이 자산이 들어 있는 엑셀 파일을 추가하세요.'));
+      t.append(hd, bd);
+      box.append(t);
+      return;
+    }
+    if (res.hits.length > 1) {
+      box.append(el('p', 'note', (res.partial ? '비슷한 번호 ' : '같은 번호 ') + res.hits.length + '건을 찾았습니다.'));
+    }
+    res.hits.forEach(function (hit) {
+      var ds = datasets[hit.d], sh = ds.sheets[hit.s], row = sh.rows[hit.r];
+      var t = el('div', 'tag');
+      var hd = el('div', 'tag-head');
+      hd.append(el('span', 'code', res.partial ? row[hit.cols[0]] : res.code),
+                el('span', 'pill', res.partial ? '≈ 비슷한 번호' : '✓ 찾음'));
+      var bd = el('div', 'tag-body');
+      var owners = pick(sh, row, OWNER, NOT_OWNER), depts = pick(sh, row, DEPT);
+      if (owners.length) {
+        var ob = el('div');
+        ob.append(el('div', 'owner-label', owners[0].label), el('div', 'owner', owners[0].value));
+        if (depts.length) ob.append(el('div', 'dept', depts.map(function (x) { return x.value; }).join(' · ')));
+        bd.append(ob);
+      }
+      var dl = el('dl');
+      sh.headers.forEach(function (h, i) {
+        if (!row[i]) return;
+        var dd = el('dd');
+        if (hit.cols.indexOf(i) >= 0) { dd.className = 'hit'; dd.append(el('span', null, row[i])); }
+        else dd.textContent = row[i];
+        dl.append(el('dt', null, h), dd);
+      });
+      bd.append(dl);
+      var src = el('div', 'src', ds.name + ' › ' + sh.name + ' › ' + (hit.r + 1) + '번째 자료');
+      if (ds.sample) src.append(el('span', 'sample', '예시'));
+      bd.append(src);
+      t.append(hd, bd);
+      box.append(t);
+    });
+  }
+
+  function find(code, keep) {
+    code = String(code || '').trim();
+    if (!code) return;
+    showMsg('');
+    var res = lookup(code);
+    renderResult(res);
+    if (keep !== false && res.hits.length > 0) {
+      recent = recent.filter(function (x) { return x.code !== res.code; });
+      recent.unshift({ code: res.code, owner: ownerOf(res.hits[0]), found: !res.partial, partial: res.partial });
+      recent = recent.slice(0, 10);
+      renderRecent();
+    }
+    $('result').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  function renderRecent() {
+    $('histBox').hidden = !recent.length;
+    var ul = $('hist');
+    ul.textContent = '';
+    recent.forEach(function (x) {
+      var li = el('li'), b = el('button', 'row');
+      b.type = 'button';
+      var g = el('span', 'grow');
+      g.append(el('span', 'code', x.code));
+      b.append(g, el('span', 'sub', x.found ? '✓ ' + (x.owner || '찾음') : x.partial ? '≈ 비슷한 번호' : '✗ 없음'));
+      b.addEventListener('click', function () { find(x.code, false); });
+      li.append(b);
+      ul.append(li);
+    });
+  }
+
+  function renderFiles() {
+    var ul = $('files');
+    ul.textContent = '';
+    var total = 0;
+    datasets.forEach(function (ds, i) {
+      var n = rowCount(ds);
+      total += n;
+      var li = el('li', 'row'), g = el('span', 'grow');
+      g.append(el('span', null, ds.name));
+      if (ds.sample) g.append(el('span', 'sample', '예시'));
+      g.append(el('div', 'sub', ds.sheets.length + '개 시트 · ' + n.toLocaleString() + '건'));
+      li.append(g);
+      if (!ds.sample) {
+        var b = el('button', null, '빼기');
+        b.type = 'button';
+        b.setAttribute('aria-label', ds.name + ' 빼기');
+        b.addEventListener('click', function () {
+          datasets.splice(i, 1);
+          if (!datasets.length) datasets = [SAMPLE];
+          dataChanged(true);
+          renderResult(null);
+        });
+        li.append(b);
+      }
+      ul.append(li);
+    });
+    var real = datasets.filter(function (d) { return !d.sample; });
+    $('status').textContent = real.length
+      ? '파일 ' + real.length + '개 · ' + total.toLocaleString() + '건'
+      : '예시 자료 사용 중';
+  }
+
+  /* ── 저장(이 브라우저 안) ── */
+  function openDb() {
+    return new Promise(function (res, rej) {
+      var q = indexedDB.open('asset-check', 1);
+      q.onupgradeneeded = function () { q.result.createObjectStore('kv'); };
+      q.onsuccess = function () { res(q.result); };
+      q.onerror = function () { rej(q.error); };
+    });
+  }
+  function save() {
+    return openDb().then(function (db) {
+      return new Promise(function (res, rej) {
+        var t = db.transaction('kv', 'readwrite');
+        t.objectStore('kv').put(datasets.filter(function (d) { return !d.sample; }), 'datasets');
+        t.oncomplete = res;
+        t.onerror = function () { rej(t.error); };
+      });
+    }).catch(function () {});
+  }
+  function load() {
+    return openDb().then(function (db) {
+      return new Promise(function (res, rej) {
+        var q = db.transaction('kv').objectStore('kv').get('datasets');
+        q.onsuccess = function () { res(q.result || []); };
+        q.onerror = function () { rej(q.error); };
+      });
+    }).catch(function () { return []; });
+  }
+  function dataChanged(persist) {
+    buildIndex();
+    renderFiles();
+    if (persist) save();
+  }
+
+  function showMsg(text) {
+    $('msg').hidden = !text;
+    $('msg').textContent = text || '';
+  }
+
+  /* ── 엑셀 추가 ── */
+  $('xls').addEventListener('change', function (ev) {
+    var files = Array.from(ev.target.files || []);
+    ev.target.value = '';
+    if (!files.length) return;
+    if (!window.XLSX) { showMsg('엑셀 읽기 기능을 불러오지 못했습니다. 인터넷 연결을 확인하고 페이지를 새로 여세요.'); return; }
+    showMsg('');
+    var failed = [];
+    Promise.all(files.map(function (f) {
+      return f.arrayBuffer().then(function (buf) {
+        var ds = parseFile(f.name, buf);
+        if (!ds.sheets.length) throw new Error('empty');
+        return ds;
+      }).catch(function () { failed.push(f.name); return null; });
+    })).then(function (list) {
+      var added = list.filter(Boolean);
+      if (added.length) {
+        var hadSample = datasets.some(function (d) { return d.sample; });
+        datasets = datasets.filter(function (d) {
+          return !d.sample && !added.some(function (a) { return a.name === d.name; });
+        }).concat(added);
+        dataChanged(true);
+        if (hadSample) { renderResult(null); recent = []; renderRecent(); }
+      }
+      if (failed.length) showMsg('읽지 못한 파일: ' + failed.join(', ') + ' — 엑셀(.xlsx, .xls) 또는 CSV 파일인지, 암호가 걸려 있지 않은지 확인하세요.');
+    });
+  });
+
+  /* ── 바코드 사진 읽기 ── */
+  function loadImage(file) {
+    if (window.createImageBitmap) {
+      return createImageBitmap(file, { imageOrientation: 'from-image' }).catch(function () { return viaImg(file); });
+    }
+    return viaImg(file);
+  }
+  function viaImg(file) {
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () { URL.revokeObjectURL(url); res(img); };
+      img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('image')); };
+      img.src = url;
+    });
+  }
+  function draw(img, maxSide, quarter) {
+    var w = img.width, h = img.height, k = Math.min(1, maxSide / Math.max(w, h));
+    w = Math.max(1, Math.round(w * k)); h = Math.max(1, Math.round(h * k));
+    var c = document.createElement('canvas');
+    c.width = quarter ? h : w; c.height = quarter ? w : h;
+    var g = c.getContext('2d', { willReadFrequently: true });
+    if (quarter) { g.translate(h, 0); g.rotate(Math.PI / 2); }
+    g.drawImage(img, 0, 0, w, h);
+    return c;
+  }
+  function zxingWasm(canvas) {
+    var ZW = window.ZXingWASM;
+    if (!ZW) return Promise.resolve(null);
+    if (!zxingWasm.inited) {
+      zxingWasm.inited = true;
+      var b64 = window.__ZXING_WASM_B64__;
+      if (b64) {
+        var bin = atob(b64), bytes = new Uint8Array(bin.length);
+        for (var bi = 0; bi < bin.length; bi++) bytes[bi] = bin.charCodeAt(bi);
+        ZW.setZXingModuleOverrides({ wasmBinary: bytes.buffer });
+      }
+    }
+    var g = canvas.getContext('2d', { willReadFrequently: true });
+    var imgData = g.getImageData(0, 0, canvas.width, canvas.height);
+    return ZW.readBarcodes(imgData, {
+      tryHarder: true,
+      tryRotate: true,
+      tryInvert: true,
+      tryDownscale: true,
+      maxNumberOfSymbols: 1
+    }).then(function (results) {
+      return (results && results.length && results[0].text) ? results[0].text : null;
+    }).catch(function () { return null; });
+  }
+  function quaggaDecode(canvas, locate) {
+    var Q = window.Quagga;
+    if (!Q) return Promise.resolve(null);
+    return new Promise(function (res) {
+      try {
+        Q.decodeSingle({
+          src: canvas.toDataURL('image/png'),
+          numOfWorkers: 0,
+          locate: locate,
+          inputStream: { size: Math.max(canvas.width, canvas.height) },
+          locator: { patchSize: 'medium', halfSample: true },
+          decoder: {
+            readers: [
+              'code_128_reader',
+              'code_39_reader',
+              'ean_reader',
+              'ean_8_reader',
+              'upc_reader',
+              'code_93_reader',
+              'codabar_reader',
+              'i2of5_reader'
+            ]
+          }
+        }, function (result) {
+          res((result && result.codeResult && result.codeResult.code) ? result.codeResult.code : null);
+        });
+      } catch (e) { res(null); }
+    });
+  }
+  function zxing(canvas) {
+    var Z = window.ZXing;
+    if (!Z) return null;
+    var hints = new Map([[Z.DecodeHintType.TRY_HARDER, true]]);
+    var src = new Z.HTMLCanvasElementLuminanceSource(canvas);
+    var bins = [Z.HybridBinarizer, Z.GlobalHistogramBinarizer];
+    for (var i = 0; i < bins.length; i++) {
+      try {
+        var r = new Z.MultiFormatReader().decode(new Z.BinaryBitmap(new bins[i](src)), hints);
+        if (r && r.getText()) return r.getText();
+      } catch (e) { /* 이 설정으로는 못 읽음 → 다음 시도 */ }
+    }
+    return null;
+  }
+  function pause() { return new Promise(function (r) { setTimeout(r, 0); }); }
+  async function decode(file) {
+    var img = await loadImage(file);
+    if ('BarcodeDetector' in window) {
+      try {
+        var found = await new window.BarcodeDetector().detect(draw(img, 2000, false));
+        if (found.length && found[0].rawValue) return found[0].rawValue;
+      } catch (e) { /* 지원 안 함 → 오픈소스 리더로 */ }
+    }
+    var wasmSizes = [1800, 1000];
+    for (var w = 0; w < wasmSizes.length; w++) {
+      await pause();
+      var wText = await zxingWasm(draw(img, wasmSizes[w], false));
+      if (wText) return wText;
+    }
+    var qAttempts = [
+      [1400, false, true],
+      [1400, true, true],
+      [1000, false, false]
+    ];
+    for (var qa = 0; qa < qAttempts.length; qa++) {
+      await pause();
+      var qText = await quaggaDecode(draw(img, qAttempts[qa][0], qAttempts[qa][1]), qAttempts[qa][2]);
+      if (qText) return qText;
+    }
+    var sizes = [1600, 1000, 640];
+    for (var q = 0; q < 2; q++) {
+      for (var i = 0; i < sizes.length; i++) {
+        await pause();
+        var text = zxing(draw(img, sizes[i], q === 1));
+        if (text) return text;
+      }
+    }
+    return null;
+  }
+  $('shot').addEventListener('change', function (ev) {
+    var f = ev.target.files && ev.target.files[0];
+    ev.target.value = '';
+    if (!f) return;
+    showMsg('');
+    $('busy').hidden = false;
+    decode(f).then(function (text) {
+      $('busy').hidden = true;
+      if (text) { $('manual').value = text; find(text); }
+      else showMsg('바코드를 읽지 못했습니다. 바코드가 화면에 크게, 반듯하게, 흐리지 않게 나오도록 다시 찍거나 번호를 직접 입력하세요.');
+    }).catch(function () {
+      $('busy').hidden = true;
+      showMsg('사진을 열지 못했습니다. 다시 찍어 보세요.');
+    });
+  });
+
+  $('manualForm').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    find($('manual').value);
+  });
+
+  /* ── 시작 ── */
+  datasets = [SAMPLE];
+  dataChanged(false);
+  find('AD2400131', false);
+  load().then(function (saved) {
+    if (saved && saved.length) {
+      datasets = saved;
+      dataChanged(false);
+      renderResult(null);
+    }
+  });
+})();
+</script>
+</body>
+</html>
